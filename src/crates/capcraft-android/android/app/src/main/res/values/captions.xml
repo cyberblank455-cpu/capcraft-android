@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cc_language">Spoken language</string>
+    <string name="cc_auto">Auto detect</string>
+    <string name="cc_search">Search languages</string>
+    <string name="cc_none">No matching language</string>
+    <string name="cc_model">Model</string>
+    <string name="cc_fast">Tiny · Fast</string>
+    <string name="cc_balanced">Base · Balanced</string>
+    <string name="cc_detail">Small · Detailed</string>
+    <string name="cc_default">Default</string>
+    <string name="cc_download_generate">Download and generate (%1$s)</string>
+    <string name="cc_downloading">Downloading</string>
+    <string name="cc_unpacking">Unpacking</string>
+    <string name="cc_reading">Reading the sound</string>
+    <string name="cc_loading">Loading</string>
+    <string name="cc_separating">Separating the voice</string>
+    <string name="cc_recognizing">Recognizing</string>
+    <string name="cc_added">Captions added</string>
+    <string name="cc_lyrics">Auto lyrics</string>
+    <string name="cc_captions">Auto captions</string>
+    <string name="cc_close">Close</string>
+    <string name="cc_source">Generate from</string>
+    <string name="cc_all">All sound</string>
+    <string name="cc_style">Style</string>
+    <string name="cc_replace">Replace current captions</string>
+    <string name="cc_generate">Generate</string>
+    <string name="cc_stop">Tap the cross to stop</string>
+    <string name="cc_local">Made on this phone; nothing is uploaded.</string>
+</resources>

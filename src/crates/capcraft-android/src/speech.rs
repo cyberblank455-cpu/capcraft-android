@@ -99,6 +99,7 @@ fn heard(
                         source_start: clip.source_start,
                         window: clip.duration * clip.speed,
                         model_id: model_id.to_owned(),
+                        language: None,
                     },
                 ))
             })
@@ -305,10 +306,11 @@ impl MobileSession {
     pub fn auto_captions(
         self: Arc<Self>,
         model_id: String,
+        language: Option<String>,
         replace: bool,
         listener: Arc<dyn SpeechListener>,
     ) -> Result<(), MobileError> {
-        self.caption(model_id, replace, false, listener)
+        self.caption(model_id, language, replace, false, listener)
     }
 
     /// Lyrics: [`MobileSession::auto_captions`] of what is sung, each
@@ -317,10 +319,11 @@ impl MobileSession {
     pub fn auto_lyrics(
         self: Arc<Self>,
         model_id: String,
+        language: Option<String>,
         replace: bool,
         listener: Arc<dyn SpeechListener>,
     ) -> Result<(), MobileError> {
-        self.caption(model_id, replace, true, listener)
+        self.caption(model_id, language, replace, true, listener)
     }
 }
 
@@ -330,12 +333,16 @@ impl MobileSession {
     fn caption(
         self: Arc<Self>,
         model_id: String,
+        language: Option<String>,
         replace: bool,
         lyrics: bool,
         listener: Arc<dyn SpeechListener>,
     ) -> Result<(), MobileError> {
         let dirs = context()?.dirs.clone();
         let mut windows = heard(&self, &model_id)?;
+        for (_, _, request) in &mut windows {
+            request.language.clone_from(&language);
+        }
         if windows.is_empty() {
             return Err(MobileError::Failed(
                 "There is no sound on the timeline to caption.".to_owned(),

@@ -356,6 +356,8 @@ pub struct TranscribeRequest {
     pub window: f64,
     /// Which model to use, e.g. "base.en".
     pub model_id: String,
+    /// Whisper language code, or None to detect from audio.
+    pub language: Option<String>,
 }
 
 struct LoadedModel {
@@ -543,7 +545,8 @@ impl Transcriber {
             .lock()
             .map_err(|_| "transcriber state poisoned".to_owned())?;
         if loaded.as_ref().map(|model| model.id.as_str()) != Some(request.model_id.as_str()) {
-            // Load before overwriting: a failed load keeps the old model.
+            // Avoid holding two Whisper models at once on memory-limited phones.
+            *loaded = None;
             progress(JobStage::Loading);
             cpu_backend()?;
             let context =
@@ -568,16 +571,19 @@ impl Transcriber {
             .unwrap_or(4);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(threads as i32);
-        // The language is whisper's to hear, when it can hear more than
-        // one: a multilingual model detects it from the first window. An
-        // English-only model asked for "auto" still runs the detection,
-        // over a vocabulary it was never trained on, and "hears" Thai at
-        // one percent - so it is simply told English.
-        params.set_language(Some(if context.is_multilingual() {
-            "auto"
+        // Pin the language for every clip, including short clips with little speech.
+        let language = if context.is_multilingual() {
+            request.language.as_deref().unwrap_or("auto")
         } else {
             "en"
-        }));
+        };
+        if language != "auto" && !(matches!(language.len(), 2 | 3)
+            && language.bytes().all(|b| b.is_ascii_lowercase()))
+        {
+            return Err("Invalid speech language".to_owned());
+        }
+        params.set_language(Some(language));
+        params.set_translate(false);
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -689,6 +695,7 @@ mod tests {
                     source_start: 0.0,
                     window,
                     model_id,
+                    language: None,
                 },
                 |_| {},
             )
@@ -782,6 +789,7 @@ mod real_audio {
             source_start: 0.0,
             window: 30.0,
             model_id: "tiny.en".to_owned(),
+            language: None,
         };
         let segments = transcriber
             .transcribe(&dirs, &request, |stage| eprintln!("{stage:?}"))
