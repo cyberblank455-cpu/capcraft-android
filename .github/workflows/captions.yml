@@ -1,0 +1,106 @@
+name: CapCraft ID Plus
+on:
+  push:
+    branches: [apk-captions]
+    paths: ['.github/workflows/captions.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # ggml (whisper.cpp) compiles to the portable baseline for the architecture, NEON on ARM, rather
+  # than to whatever the build machine has
+  GGML_NATIVE: "OFF"
+  NDK_VERSION: 29.0.14206865
+
+jobs:
+  apk:
+    name: APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: v
+        name: Resolve version
+        run: |
+          listed="$(sed -n 's/^capcraft\.version=//p' src/crates/capcraft-android/android/gradle.properties)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="$listed"; fi
+          if ! printf '%s' "$v" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+            echo "::error::'$v' is not a version like 1.2.3 or 1.2.3-beta"
+            exit 1
+          fi
+          # the tag must be the version gradle.properties names (F-Droid builds from that file)
+          if [ "$v" != "$listed" ]; then
+            echo "::error::the tag is v$v but gradle.properties says capcraft.version=$listed: set it (and capcraft.versionCode) before tagging"
+            exit 1
+          fi
+          echo "version=$v" >>"$GITHUB_OUTPUT"
+          echo "### v$v (\`${GITHUB_SHA::9}\`)" >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+
+      # the Rust release src/rust-toolchain.toml names, with the phone's standard library
+      - name: Install Rust
+        working-directory: src
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Install cargo-ndk and the Android NDK
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
+
+      # restored and saved as two steps, so the FFmpeg build is kept the moment it finishes,
+      # whatever happens to the Rust build after it
+      - name: FFmpeg for Android (cached)
+        id: ffmpeg
+        uses: actions/cache/restore@v5
+        with:
+          path: src/vendor/ffmpeg/aarch64-linux-android
+          key: ffmpeg-aarch64-linux-android-${{ env.NDK_VERSION }}-${{ hashFiles('src/scripts/ffmpeg-mobile.sh') }}
+      - name: FFmpeg for Android
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: src/scripts/ffmpeg-mobile.sh aarch64-linux-android
+      - name: FFmpeg for Android (save)
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: src/vendor/ffmpeg/aarch64-linux-android
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+
+      - name: sherpa-onnx for Android
+        run: src/scripts/sherpa-mobile.sh aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          key: release-android
+
+      - name: Build signed test APK
+        run: |
+          cd src
+          eval "$(scripts/mobile-env.sh aarch64-linux-android)"
+          cd crates/capcraft-android/android
+          ./gradlew assembleRelease "-Pcapcraft.abis=arm64-v8a" --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/CapCraft-ID-Plus.apk"
+          cd "$GITHUB_WORKSPACE"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          "$apksigner" verify --print-certs CapCraft-ID-Plus.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CapCraft-ID-Plus
+          path: CapCraft-ID-Plus.apk
+          if-no-files-found: error
