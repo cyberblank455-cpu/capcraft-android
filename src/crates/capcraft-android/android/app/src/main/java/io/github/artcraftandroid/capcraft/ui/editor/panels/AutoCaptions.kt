@@ -1,5 +1,15 @@
 package io.github.artcraftandroid.capcraft.ui.editor.panels
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.graphics.SolidColor
+import io.github.artcraftandroid.capcraft.R
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -141,12 +151,61 @@ fun CaptionTemplatesPanel(vm: EditorViewModel) {
     }
 }
 
-/** The language a caption model hears, as the sheet names it. */
-private fun languageOf(m: SpeechModel): String = when (m.id) {
-    "tiny" -> "Auto detect (fast)"
-    "base" -> "Auto detect"
-    "base.en" -> "English"
-    else -> m.label
+// Language tokens shared by the multilingual Tiny, Base and Small checkpoints.
+private const val SPEECH_CODES = "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su"
+
+private fun speechName(code: String, locale: Locale): String = when (code) {
+    "id" -> "Bahasa Indonesia"
+    "jw" -> "Basa Jawa"
+    "su" -> "Basa Sunda"
+    "ms" -> "Bahasa Melayu"
+    else -> Locale.forLanguageTag(code).getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
+}
+
+@Composable
+private fun LanguagePicker(selected: String, close: () -> Unit, choose: (String) -> Unit) {
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
+    val choices = remember(locale) {
+        val pinned = listOf("auto", "id", "jw", "su", "ms", "en")
+        pinned + (SPEECH_CODES.split(" ") - pinned.toSet()).sortedBy { speechName(it, locale) }
+    }
+    var query by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = close) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.DockSelected).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(context.getString(R.string.cc_language), style = Type.BodyStrong, modifier = Modifier.weight(1f))
+                Box(Modifier.size(44.dp).clickable(onClick = close), contentAlignment = Alignment.Center) {
+                    Glyph(LucideIcons.X, Palette.Text, size = 22.dp, description = context.getString(R.string.ui_close))
+                }
+            }
+            BasicTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                textStyle = Type.Body.copy(color = Palette.Text), cursorBrush = SolidColor(Palette.Accent),
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF333333), RoundedCornerShape(8.dp)).padding(12.dp),
+                decorationBox = { field ->
+                    Box {
+                        if (query.isEmpty()) Text(context.getString(R.string.cc_search), style = Type.Body.copy(color = Palette.TextSecondary))
+                        field()
+                    }
+                },
+            )
+            val matches = choices.filter { code ->
+                val name = if (code == "auto") context.getString(R.string.cc_auto) else speechName(code, locale)
+                name.contains(query.trim(), true) || code.equals(query.trim(), true) ||
+                    speechName(code, Locale.ENGLISH).contains(query.trim(), true)
+            }
+            if (matches.isEmpty()) Text(context.getString(R.string.cc_none), style = Type.Small, modifier = Modifier.padding(12.dp))
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(matches, key = { it }) { code ->
+                    val name = if (code == "auto") context.getString(R.string.cc_auto) else speechName(code, locale)
+                    Text(if (selected == code) "✓  $name" else name,
+                        style = Type.Body.copy(color = if (selected == code) Palette.Accent else Palette.Text),
+                        modifier = Modifier.fillMaxWidth().clickable { choose(code) }.padding(vertical = 14.dp))
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -159,7 +218,27 @@ private fun languageOf(m: SpeechModel): String = when (m.id) {
 fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
     val scope = rememberCoroutineScope()
     var models by remember { mutableStateOf<List<SpeechModel>>(emptyList()) }
-    var model by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
+    val prefs = remember { context.getSharedPreferences("captions", 0) }
+    var language by remember { mutableStateOf(prefs.getString("language", null) ?: "id") }
+    var modelId by remember { mutableStateOf(prefs.getString("model", null) ?: "base") }
+    val model = models.indexOfFirst { it.id == modelId }
+    var pickingLanguage by remember { mutableStateOf(false) }
+    if (pickingLanguage) {
+        LanguagePicker(language, { pickingLanguage = false }) { code ->
+            language = code
+            if (code != "en" && modelId == "base.en") modelId = "base"
+            prefs.edit().putString("language", code).putString("model", modelId).apply()
+            pickingLanguage = false
+        }
+    }
+    fun modelName(m: SpeechModel) = when (m.id) {
+        "tiny" -> context.getString(R.string.cc_fast)
+        "base" -> context.getString(R.string.cc_balanced)
+        "small" -> context.getString(R.string.cc_detail)
+        else -> "Base (English)"
+    }
     var choosing by remember { mutableStateOf(false) }
     var look by remember { mutableIntStateOf(0) }
     var job by remember { mutableStateOf<Pair<String, Float>?>(null) }
@@ -171,7 +250,7 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
 
     LaunchedEffect(refresh) {
         models = withContext(Threads.thumbnails) {
-            runCatching { captionModels().filter { it.id == "tiny" || it.id == "base" || it.id == "base.en" } }.getOrDefault(emptyList())
+            runCatching { captionModels().filter { it.id in setOf("tiny", "base", "small", "base.en") } }.getOrDefault(emptyList())
         }
     }
     DisposableEffect(Unit) { onDispose { if (job != null) runCatching { cancelSpeech() } } }
@@ -186,13 +265,13 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
             override fun onProgress(fraction: Float, stage: String) {
                 scope.launch(Dispatchers.Main) {
                     val label = when (stage) {
-                        "download" -> "Downloading"
-                        "unpack" -> "Unpacking"
-                        "read" -> "Reading the sound"
-                        "load" -> "Loading"
+                        "download" -> context.getString(R.string.cc_downloading)
+                        "unpack" -> context.getString(R.string.cc_unpacking)
+                        "read" -> context.getString(R.string.cc_reading)
+                        "load" -> context.getString(R.string.cc_loading)
                         // lyrics: the voice parted from the music before it is heard
-                        "work" -> "Separating the voice"
-                        else -> "Recognizing"
+                        "work" -> context.getString(R.string.cc_separating)
+                        else -> context.getString(R.string.cc_recognizing)
                     }
                     job = label to fraction
                 }
@@ -205,7 +284,7 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
                         vm.applyView(result)
                         dress()
                         vm.panel = null
-                        vm.message = "Captions added"
+                        vm.message = context.getString(R.string.cc_added)
                     } else {
                         then = true
                         refresh++
@@ -223,17 +302,19 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
     }
 
     fun generate() {
+        choosing = false
         val m = models.getOrNull(model) ?: return
         if (!m.downloaded) {
-            job = "Downloading" to 0f
+            job = context.getString(R.string.cc_downloading) to 0f
             runCatching { downloadSpeechModel(m.id, m.family, listener) }.onFailure { job = null; vm.message = it.userMessage }
             return
         }
         val s = vm.session ?: return
-        job = "Reading the sound" to 0f
+        val code = language.takeUnless { it == "auto" }
+        job = context.getString(R.string.cc_reading) to 0f
         scope.launch(Threads.commands) {
             runCatching {
-                if (lyrics) s.autoLyrics(m.id, replace && existing > 0, listener) else s.autoCaptions(m.id, replace && existing > 0, listener)
+                if (lyrics) s.autoLyrics(m.id, code, replace && existing > 0, listener) else s.autoCaptions(m.id, code, replace && existing > 0, listener)
             }
                 .onFailure { e -> launch(Dispatchers.Main) { job = null; vm.message = e.userMessage } }
         }
@@ -255,32 +336,39 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)).background(Palette.DockSelected)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 14.dp),
+                .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 14.dp),
         ) {
             Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
-                Text(if (lyrics) "Auto lyrics" else "Auto captions", style = Type.BodyStrong.copy(fontSize = 17.sp, color = Palette.Text))
+                Text(if (lyrics) context.getString(R.string.cc_lyrics) else context.getString(R.string.cc_captions), style = Type.BodyStrong.copy(fontSize = 17.sp, color = Palette.Text))
                 Box(
                     Modifier.align(Alignment.CenterEnd).size(40.dp).clickable {
                         if (job != null) runCatching { cancelSpeech() }
                         vm.panel = null
                     },
                     contentAlignment = Alignment.CenterEnd,
-                ) { Glyph(LucideIcons.X, Palette.Text, size = 24.dp, description = "Close") }
+                ) { Glyph(LucideIcons.X, Palette.Text, size = 24.dp, description = context.getString(R.string.cc_close)) }
             }
             Card {
-                SheetRow(LucideIcons.ScanText, "Generate from", "All sound", chevron = false) {}
+                SheetRow(LucideIcons.ScanText, context.getString(R.string.cc_source), context.getString(R.string.cc_all), chevron = false) {}
             }
             Spacer(Modifier.height(12.dp))
             Card {
                 val m = models.getOrNull(model)
-                SheetRow(LucideIcons.Languages, "Spoken language", m?.let(::languageOf) ?: "…", chevron = true, open = choosing) { choosing = !choosing }
+                val name = if (language == "auto") context.getString(R.string.cc_auto) else speechName(language, locale)
+                SheetRow(LucideIcons.Languages, context.getString(R.string.cc_language), name, chevron = job == null && !then) {
+                    choosing = false
+                    pickingLanguage = true
+                }
+                SheetRow(LucideIcons.ScanText, context.getString(R.string.cc_model), m?.let { modelName(it) } ?: "…",
+                    chevron = job == null && !then, open = choosing) { choosing = !choosing }
                 if (choosing) {
                     models.forEachIndexed { i, option ->
+                        if (option.id == "base.en" && language != "en") return@forEachIndexed
                         Row(
-                            Modifier.fillMaxWidth().height(44.dp).clickable { model = i; choosing = false }.padding(start = 48.dp, end = 14.dp),
+                            Modifier.fillMaxWidth().height(44.dp).clickable { modelId = option.id; prefs.edit().putString("model", modelId).apply(); choosing = false }.padding(start = 48.dp, end = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(languageOf(option), style = Type.Body.copy(color = if (i == model) Palette.Accent else Palette.Text), modifier = Modifier.weight(1f))
+                            Text(modelName(option), style = Type.Body.copy(color = if (i == model) Palette.Accent else Palette.Text), modifier = Modifier.weight(1f))
                             Text(
                                 mb(option.sizeBytes) + if (option.downloaded) "" else "  ↓",
                                 style = Type.Small.copy(color = Palette.TextSecondary),
@@ -294,7 +382,7 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Glyph(LucideIcons.Captions, Palette.Text, size = 20.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text("Style", style = Type.Body.copy(fontSize = 16.sp, color = Palette.Text))
+                    Text(context.getString(R.string.cc_style), style = Type.Body.copy(fontSize = 16.sp, color = Palette.Text))
                 }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
@@ -312,7 +400,7 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
                     ) {
                         Glyph(LucideIcons.Replace, Palette.Text, size = 20.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Replace current captions", style = Type.Body.copy(fontSize = 16.sp, color = Palette.Text), modifier = Modifier.weight(1f))
+                        Text(context.getString(R.string.cc_replace), style = Type.Body.copy(fontSize = 16.sp, color = Palette.Text), modifier = Modifier.weight(1f))
                         Switch(replace)
                     }
                 }
@@ -321,7 +409,7 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
             val running = job
             Box(
                 Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(8.dp)).background(if (running == null) Palette.Accent else Color(0xFF3A3A3A))
-                    .clickable(enabled = running == null && models.isNotEmpty()) { generate() },
+                    .clickable(enabled = running == null && !then && model >= 0) { generate() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (running != null) {
@@ -332,15 +420,15 @@ fun AutoCaptionsSheet(vm: EditorViewModel, lyrics: Boolean = false) {
                 Text(
                     when {
                         running != null -> "${running.first} ${(running.second * 100).toInt()}%"
-                        m != null && !m.downloaded -> "Download and generate (${mb(m.sizeBytes)})"
-                        else -> "Generate"
+                        m != null && !m.downloaded -> context.getString(R.string.cc_download_generate, mb(m.sizeBytes))
+                        else -> context.getString(R.string.cc_generate)
                     },
                     style = Type.BodyStrong.copy(fontSize = 16.sp, color = if (running == null) Palette.OnAccent else Palette.Text),
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (running != null) "Tap the cross to stop" else "Made on this phone; nothing is uploaded.",
+                if (running != null) context.getString(R.string.cc_stop) else context.getString(R.string.cc_local),
                 style = Type.Tiny.copy(color = Palette.TextSecondary),
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
@@ -383,7 +471,7 @@ private fun LookChip(l: CaptionLook, selected: Boolean, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         if (l.name == "Default") {
-            Text("Default", style = Type.Body.copy(color = Palette.Text))
+            Text(LocalContext.current.getString(R.string.cc_default), style = Type.Body.copy(color = Palette.Text))
             return@Box
         }
         val colour = runCatching { Color(android.graphics.Color.parseColor(l.color)) }.getOrDefault(Color.White)

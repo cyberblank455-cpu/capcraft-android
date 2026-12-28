@@ -242,4 +242,31 @@
     <plurals name="move_projects">
         <item quantity="other">Pindahkan %1$d proyek ke Sampah? Proyek akan disimpan di sana selama 30 hari.</item>
     </plurals>
+    <string name="cc_language">Bahasa lisan</string>
+    <string name="cc_auto">Deteksi otomatis</string>
+    <string name="cc_search">Cari bahasa</string>
+    <string name="cc_none">Bahasa tidak ditemukan</string>
+    <string name="cc_model">Model</string>
+    <string name="cc_fast">Tiny · Cepat</string>
+    <string name="cc_balanced">Base · Seimbang</string>
+    <string name="cc_detail">Small · Teliti</string>
+    <string name="cc_default">Bawaan</string>
+    <string name="cc_download_generate">Unduh dan buat (%1$s)</string>
+    <string name="cc_downloading">Mengunduh</string>
+    <string name="cc_unpacking">Mengekstrak</string>
+    <string name="cc_reading">Membaca audio</string>
+    <string name="cc_loading">Memuat model</string>
+    <string name="cc_separating">Memisahkan vokal</string>
+    <string name="cc_recognizing">Mengenali ucapan</string>
+    <string name="cc_added">Takarir ditambahkan</string>
+    <string name="cc_lyrics">Lirik otomatis</string>
+    <string name="cc_captions">Takarir otomatis</string>
+    <string name="cc_close">Tutup</string>
+    <string name="cc_source">Sumber audio</string>
+    <string name="cc_all">Semua suara</string>
+    <string name="cc_style">Gaya</string>
+    <string name="cc_replace">Ganti takarir yang ada</string>
+    <string name="cc_generate">Buat</string>
+    <string name="cc_stop">Ketuk × untuk berhenti</string>
+    <string name="cc_local">Diproses di HP ini. Audio tidak diunggah.</string>
 </resources>
